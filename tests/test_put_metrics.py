@@ -107,3 +107,66 @@ class PutMetricsTest(BaseTest):
         action_schema = PutMetric.schema
         res = jsonschema.validate(data["policies"][0]["actions"][0], action_schema)
         self.assertIsNone(res, "PutMetric.schema failed to validate.")
+
+    def test_stats_function(self):
+        from c7n.actions.metric import stats
+
+        result = stats([1, 2, 3, 4, 5])
+        self.assertEqual(result['SampleCount'], 5.0)
+        self.assertEqual(result['Sum'], 15.0)
+        self.assertEqual(result['Minimum'], 1.0)
+        self.assertEqual(result['Maximum'], 5.0)
+
+        empty = stats([])
+        self.assertEqual(empty['SampleCount'], 0.0)
+        self.assertEqual(empty['Sum'], 0.0)
+
+    def test_putmetrics_stats_op_in_schema(self):
+        import jsonschema
+        from c7n.actions import PutMetric
+
+        action_data = {
+            'type': 'put-metric',
+            'key': 'BlockDeviceMappings[].DeviceName',
+            'namespace': 'Usage Metrics',
+            'metric_name': 'Attached Disks',
+            'op': 'stats',
+        }
+        res = jsonschema.validate(action_data, PutMetric.schema)
+        self.assertIsNone(res, "PutMetric.schema should allow op=stats.")
+
+    def test_putmetrics_stats_uses_statistic_values(self):
+        from unittest.mock import MagicMock, patch
+        from c7n.actions.metric import PutMetric
+
+        action = PutMetric.__new__(PutMetric)
+        action.data = {
+            'type': 'put-metric',
+            'key': 'value',
+            'namespace': 'TestNS',
+            'metric_name': 'TestMetric',
+            'op': 'stats',
+            'units': 'Count',
+        }
+        action.log = logging.getLogger('test')
+
+        mock_manager = MagicMock()
+        mock_client = MagicMock()
+        mock_manager.session_factory.return_value.client.return_value = mock_client
+        action.manager = mock_manager
+
+        resources = [{'value': 10}, {'value': 20}, {'value': 30}]
+
+        with patch('c7n.utils.local_session') as mock_session:
+            mock_session.return_value.client.return_value = mock_client
+            action.process(resources)
+
+        call_args = mock_client.put_metric_data.call_args
+        metric_datum = call_args[1]['MetricData'][0]
+        self.assertIn('StatisticValues', metric_datum)
+        self.assertNotIn('Value', metric_datum)
+        sv = metric_datum['StatisticValues']
+        self.assertEqual(sv['SampleCount'], 3.0)
+        self.assertEqual(sv['Sum'], 60.0)
+        self.assertEqual(sv['Minimum'], 10.0)
+        self.assertEqual(sv['Maximum'], 30.0)

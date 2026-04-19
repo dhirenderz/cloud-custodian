@@ -16,11 +16,24 @@ def distinct_count(values):
     return float(len(set(values)))
 
 
+def stats(values):
+    numeric = [float(v) for v in values if v is not None]
+    if not numeric:
+        return {'SampleCount': 0.0, 'Sum': 0.0, 'Minimum': 0.0, 'Maximum': 0.0}
+    return {
+        'SampleCount': float(len(numeric)),
+        'Sum': sum(numeric),
+        'Minimum': min(numeric),
+        'Maximum': max(numeric),
+    }
+
+
 METRIC_OPS = {
     'count': len,
     'distinct_count': distinct_count,
     'sum': sum,
     'average': average,
+    'stats': stats,
 }
 
 METRIC_UNITS = [
@@ -136,26 +149,21 @@ class PutMetric(BaseAction):
         # from math import sin, pi
         # value = sin((now.minute * 6 * 4 * pi) / 180) * ((now.hour + 1) * 4.0)
 
-        metrics_data = [
-            {
-                'MetricName': metric_name,
-                'Dimensions': [{'Name': i[0], 'Value': i[1]}
-                               for d in dimensions
-                               for i in d.items()],
-                'Timestamp': now,
-                'Value': value,
-                # TODO: support an operation of 'stats' to include this
-                # structure instead of a single Value
-                # Value and StatisticValues are mutually exclusive.
-                # 'StatisticValues': {
-                #     'SampleCount': 1,
-                #     'Sum': 123.0,
-                #     'Minimum': 123.0,
-                #     'Maximum': 123.0
-                # },
-                'Unit': units,
-            },
-        ]
+        metric_datum = {
+            'MetricName': metric_name,
+            'Dimensions': [{'Name': i[0], 'Value': i[1]}
+                           for d in dimensions
+                           for i in d.items()],
+            'Timestamp': now,
+            'Unit': units,
+        }
+        # StatisticValues and Value are mutually exclusive in the CloudWatch API.
+        if isinstance(value, dict):
+            metric_datum['StatisticValues'] = value
+        else:
+            metric_datum['Value'] = value
+
+        metrics_data = [metric_datum]
 
         client = utils.local_session(
             self.manager.session_factory).client('cloudwatch')
